@@ -1,0 +1,104 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nexus Converter - Clean Kicks</title>
+    <script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js"></script>
+    <style>
+        body { font-family: sans-serif; background: #121212; color: white; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; }
+        .container { background: #1e1e1e; padding: 2rem; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); text-align: center; border: 2px dashed #00ffd0; width: 400px; }
+        h2 { color: #00ffd0; margin-top: 0; }
+        input[type="file"] { margin: 20px 0; color: #ccc; }
+        #status { margin-top: 20px; font-weight: bold; color: #00ffd0; }
+        .loader { border: 4px solid #333; border-top: 4px solid #00ffd0; border-radius: 50%; width: 30px; height: 30px; animation: spin 1s linear infinite; display: none; margin: 10px auto; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Nexus Converter</h2>
+    <p>Upload WAV to get Clean SoundClick MP3</p>
+    <input type="file" id="wavInput" accept="audio/wav">
+    <div class="loader" id="loader"></div>
+    <div id="status">Ready</div>
+</div>
+
+<script>
+    const wavInput = document.getElementById('wavInput');
+    const status = document.getElementById('status');
+    const loader = document.getElementById('loader');
+
+    wavInput.addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        status.innerText = "Processing...";
+        loader.style.display = "block";
+
+        try {
+            const arrayBuffer = await file.arrayBuffer();
+            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+
+            const channels = audioBuffer.numberOfChannels;
+            const sampleRate = audioBuffer.sampleRate;
+            const kbps = 192; 
+
+            const mp3encoder = new lamejs.Mp3Encoder(channels, sampleRate, kbps);
+            const mp3Data = [];
+
+            // Gain scaling to prevent distortion (0.95 = -0.5dB approx)
+            const scale = 0.95;
+
+            // Helper to convert Float32 to Int16 with clamping
+            const convertToSharedInt16 = (float32Array) => {
+                const int16 = new Int16Array(float32Array.length);
+                for (let i = 0; i < float32Array.length; i++) {
+                    // Clamp to -1.0 and 1.0 before scaling to prevent wrap-around distortion
+                    let s = Math.max(-1, Math.min(1, float32Array[i] * scale));
+                    int16[i] = s < 0 ? s * 32768 : s * 32767;
+                }
+                return int16;
+            };
+
+            const leftInt16 = convertToSharedInt16(audioBuffer.getChannelData(0));
+            let rightInt16 = channels > 1 ? convertToSharedInt16(audioBuffer.getChannelData(1)) : null;
+
+            const sampleBlockSize = 1152;
+            for (let i = 0; i < leftInt16.length; i += sampleBlockSize) {
+                const leftChunk = leftInt16.subarray(i, i + sampleBlockSize);
+                let mp3buf;
+                if (channels === 2) {
+                    const rightChunk = rightInt16.subarray(i, i + sampleBlockSize);
+                    mp3buf = mp3encoder.encodeBuffer(leftChunk, rightChunk);
+                } else {
+                    mp3buf = mp3encoder.encodeBuffer(leftChunk);
+                }
+                if (mp3buf.length > 0) mp3Data.push(mp3buf);
+            }
+
+            const end = mp3encoder.flush();
+            if (end.length > 0) mp3Data.push(end);
+
+            const blob = new Blob(mp3Data, { type: 'audio/mp3' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = file.name.replace(".wav", ".mp3");
+            link.click();
+
+            status.innerText = "Done! Kicks preserved.";
+        } catch (err) {
+            console.error(err);
+            status.innerText = "Error converting file.";
+        } finally {
+            loader.style.display = "none";
+        }
+    });
+</script>
+
+</body>
+</html>
